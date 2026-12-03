@@ -167,6 +167,22 @@ def test_with_io_retry(monkeypatch):
         stp.with_io_retry(lambda: (_ for _ in ()).throw(RuntimeError("not a transient error")))
 
 
+def test_with_io_retry_retries_short_tiff_reads(monkeypatch):
+    """A short read of an intact file (seen on the WSL mounts) is retried."""
+    monkeypatch.setattr(stp, "IO_RETRY_DELAY_S", 0)
+    monkeypatch.delenv("PSNORM_IO_RECOVERY_CMD", raising=False)
+    calls = []
+
+    def short_read_once():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("x.tif, band 5: IReadBlock failed at X offset 0, Y offset 1: "
+                               "TIFFReadEncodedTile() failed.\nMay be caused by: TIFFFillTile:Read error "
+                               "at row 256, col 256, tile 18; got 1022 bytes, expected 34522")
+        return "ok"
+    assert stp.with_io_retry(short_read_once) == "ok" and len(calls) == 2
+
+
 def test_normalization_fields_all_pixel_quality(tmp_path, monkeypatch):
     root = _make_run(tmp_path)
     # Not recorded in the model and no target path: blank.

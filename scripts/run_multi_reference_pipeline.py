@@ -42,6 +42,7 @@ def _run_pipeline_kwargs(args):
         device=args.device,
         ncp_threshold=args.ncp_threshold,
         invariance_frequency_threshold=args.invariance_frequency_threshold,
+        min_fit_pixels=args.min_fit_pixels,
         dsm_path=args.dsm_path,
         dsm_height_units=args.dsm_height_units,
         max_slope_deg=args.max_slope_deg,
@@ -69,6 +70,9 @@ def add_pipeline_arguments(parser):
     parser.add_argument("--ncp-threshold", type=float, default=normalize.DEFAULT_NCP_THRESHOLD)
     parser.add_argument("--invariance-frequency-threshold", type=float,
                         default=normalize.DEFAULT_INVARIANCE_FREQUENCY_THRESHOLD)
+    parser.add_argument("--min-fit-pixels", type=int, default=500,
+                        help="minimum RANSAC inliers for a band's fit; fewer falls back to the identity "
+                             "correction (lower it for small areas, e.g. 1 km test tiles)")
     parser.add_argument("--dsm-path", default=None)
     parser.add_argument("--dsm-height-units", default="m", choices=["m", "ft"])
     parser.add_argument("--max-slope-deg", type=float, default=5.0)

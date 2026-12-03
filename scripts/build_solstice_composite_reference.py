@@ -14,7 +14,7 @@ one synthetic reference covering the whole domain -- useful to try as a
 single, less noisy, cloud-gap-filled reference image in its own right.
 
 Pipeline:
-  1. Discover every scene under --raw-root's philadelphia4b/philadelphia8b
+  1. Discover every scene under --raw-root's <product name>4b/<product name>8b
      subfolders (see psnorm.compositing.discover_product_scenes) -- the
      same raw-archive layout scripts/build_monthly_composites.py reads,
      one folder per band-count product, each containing one subfolder per
@@ -250,6 +250,9 @@ def _process_one_year_star(args: tuple) -> str:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--raw-root", default="/mnt/e/E_Coast_PlanetScope/philadelphia/raw")
+    parser.add_argument("--product-name", default=None,
+                         help="raw product folder prefix: scenes are read from <raw-root>/<name>4b and "
+                              "<raw-root>/<name>8b (default: detected from --raw-root's folders)")
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--prefix", default="solstice_composite")
     parser.add_argument("--window-days", type=int, default=14,
@@ -271,10 +274,11 @@ def main():
 
     gdal.SetCacheMax(args.gdal_cache_mb * 1024 * 1024)
 
+    product = compositing.resolve_product_name(args.raw_root, args.product_name)
     print("Discovering 4-band scenes...")
-    scenes_4b = compositing.discover_product_scenes(args.raw_root, "philadelphia4b", FOUR_BAND_SUFFIX, UDM2_SUFFIX)
+    scenes_4b = compositing.discover_product_scenes(args.raw_root, f"{product}4b", FOUR_BAND_SUFFIX, UDM2_SUFFIX)
     print("Discovering 8-band scenes...")
-    scenes_8b = compositing.discover_product_scenes(args.raw_root, "philadelphia8b", EIGHT_BAND_SUFFIX, UDM2_SUFFIX)
+    scenes_8b = compositing.discover_product_scenes(args.raw_root, f"{product}8b", EIGHT_BAND_SUFFIX, UDM2_SUFFIX)
 
     tagged = [(s, "4b") for s in scenes_4b] + [(s, "8b") for s in scenes_8b]
     print(f"Discovered {len(tagged)} scenes total.")

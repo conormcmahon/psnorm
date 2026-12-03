@@ -21,7 +21,7 @@ write time on the output drive. --save-registered all writes every
 completed registration, as runs before this option did. Raw scenes are
 never touched either way.
 
-For each scene under --raw-root's philadelphia4b/philadelphia8b period
+For each scene under --raw-root's <product name>4b/<product name>8b period
 folders (the layout scripts/build_solstice_composite_reference.py reads),
 the reference is the composite in --composite-dir (solstice_<year>.tif)
 whose solstice instant is closest to the scene's acquisition time.
@@ -117,7 +117,31 @@ from planet_georeg_opencv import band_metrics, nd_index, tps_warp  # noqa: E402
 
 from psnorm import compositing, io, preferred_imagery, registration  # noqa: E402
 
-PRODUCTS = {"philadelphia4b": FOUR_BAND_SUFFIX, "philadelphia8b": EIGHT_BAND_SUFFIX}
+
+
+def product_suffix(product: str) -> str:
+    """Analytic file suffix of a product folder (`<product name>4b` or
+    `<product name>8b`)."""
+    if product.endswith("8b"):
+        return EIGHT_BAND_SUFFIX
+    if product.endswith("4b"):
+        return FOUR_BAND_SUFFIX
+    raise ValueError(f"product folder '{product}' does not end in 4b or 8b")
+
+
+def product_list(raw_root: str, product_name: str | None, products: str | None) -> list[str]:
+    """Product folders to register: `products` (comma-separated folder names,
+    or the band tags 4b/8b) if given, else both folders of the product name
+    (given or detected from raw_root)."""
+    name = compositing.resolve_product_name(raw_root, product_name)
+    if not products:
+        return [f"{name}{tag}" for tag in compositing.PRODUCT_BAND_TAGS]
+    out = []
+    for p in products.split(","):
+        p = p.strip()
+        out.append(f"{name}{p}" if p in compositing.PRODUCT_BAND_TAGS else p)
+        product_suffix(out[-1])
+    return out
 
 MAX_CONSECUTIVE_SOLO_CRASHES = 3
 LOOKAHEAD = 200       # how far past a non-fitting head scene to look for one that fits
@@ -180,7 +204,7 @@ def build_tasks(raw_root, output_dir, composites, products, *, cached=None, min_
     now = time.time()
     n_reused = n_recent = 0
     for product in products:
-        for scene in compositing.discover_product_scenes(raw_root, product, PRODUCTS[product], UDM2_SUFFIX):
+        for scene in compositing.discover_product_scenes(raw_root, product, product_suffix(product), UDM2_SUFFIX):
             if scene.analytic_path in cached:
                 tasks.append(cached[scene.analytic_path])
                 n_reused += 1
@@ -688,7 +712,11 @@ def main():
     parser.add_argument("--also-warp-model", default=None, choices=["affine", "tps"],
                         help="a second warp model to apply to the same matched keypoints in the same pass")
     parser.add_argument("--also-output-dir", default=None, help="output directory for --also-warp-model")
-    parser.add_argument("--products", default=",".join(PRODUCTS), help="comma-separated (default: both)")
+    parser.add_argument("--product-name", default=None,
+                        help="raw product folder prefix: scenes are read from <raw-root>/<name>4b and "
+                             "<raw-root>/<name>8b (default: detected from --raw-root's folders)")
+    parser.add_argument("--products", default=None,
+                        help="comma-separated subset: 4b, 8b, or full folder names (default: both)")
     parser.add_argument("--hemisphere", default="N", choices=["N", "S"])
     parser.add_argument("--workers", type=int, default=4)
     # Measured with five 19-megapixel scenes at once on 24 cores: 166 s per
@@ -794,7 +822,8 @@ def main():
     if cached is not None and not args.refresh_task_cache:
         tasks = cached
     else:
-        tasks = build_tasks(args.raw_root, args.output_dir, composites, args.products.split(","),
+        tasks = build_tasks(args.raw_root, args.output_dir, composites,
+                            product_list(args.raw_root, args.product_name, args.products),
                             cached={t["analytic_path"]: t for t in cached or []},
                             min_file_age_s=args.min_file_age_minutes * 60)
         if args.task_cache and not args.dry_run:

@@ -75,14 +75,60 @@ DEFAULT_GDAL_CACHE_MB = 512
 # month, a solstice-date window, ...)
 # --------------------------------------------------------------------------
 
+PRODUCT_BAND_TAGS = ("4b", "8b")
+
+
+def detect_product_name(raw_root: str) -> str:
+    """The product name of a raw archive: the shared prefix of its
+    `<name>4b` / `<name>8b` folders (e.g. "philadelphia" for
+    raw/philadelphia4b and raw/philadelphia8b). Raises if there is no such
+    folder, or if folders with more than one name are present."""
+    if not os.path.isdir(raw_root):
+        raise FileNotFoundError(f"raw folder not found: {raw_root}")
+    names = sorted({
+        d[: -len(tag)] for d in os.listdir(raw_root) for tag in PRODUCT_BAND_TAGS
+        if d.endswith(tag) and len(d) > len(tag) and os.path.isdir(os.path.join(raw_root, d))
+    })
+    if not names:
+        raise ValueError(f"no <name>4b or <name>8b product folder under {raw_root}; "
+                         "pass --product-name, or check --raw-root")
+    if len(names) > 1:
+        raise ValueError(f"several product names under {raw_root} ({', '.join(names)}); "
+                         "pick one with --product-name")
+    return names[0]
+
+
+def product_folders(product_name: str, four_band_suffix: str, eight_band_suffix: str) -> dict[str, str]:
+    """{product folder name: analytic file suffix} for one product name:
+    {"<name>4b": four_band_suffix, "<name>8b": eight_band_suffix}."""
+    return {f"{product_name}4b": four_band_suffix, f"{product_name}8b": eight_band_suffix}
+
+
+def resolve_product_name(raw_root: str, product_name: str | None, *, log=print) -> str:
+    """`product_name` if given, otherwise detected from `raw_root`'s folders;
+    raises if neither product folder exists for the chosen name."""
+    if product_name is None:
+        product_name = detect_product_name(raw_root)
+        log(f"Product name (detected from {raw_root}): {product_name}")
+    folders = [f"{product_name}{tag}" for tag in PRODUCT_BAND_TAGS]
+    if not any(os.path.isdir(os.path.join(raw_root, f)) for f in folders):
+        raise ValueError(f"neither {folders[0]} nor {folders[1]} exists under {raw_root}; check --product-name")
+    return product_name
+
+
 def discover_product_scenes(
     raw_root: str, sensor_subdir: str, analytic_suffix: str, udm2_suffix: str, *, log=print,
 ) -> list[io.Scene]:
     """Every scene under `raw_root`/`sensor_subdir`/`sensor_subdir`_*/ --
-    this project's raw-archive layout, one folder per band-count product,
-    each containing one subfolder per roughly-monthly day-of-year period
-    -- flattened into a single list."""
+    this project's raw-archive layout, one folder per band-count product
+    (`<product name>4b`, `<product name>8b`), each containing one subfolder
+    per roughly-monthly day-of-year period -- flattened into a single list.
+    A missing product folder (e.g. a city with no 8-band imagery) gives no
+    scenes, with a note in the log."""
     sensor_dir = os.path.join(raw_root, sensor_subdir)
+    if not os.path.isdir(sensor_dir):
+        log(f"  '{sensor_dir}': folder not found, no scenes")
+        return []
     period_dirs = sorted(
         d for d in glob.glob(os.path.join(sensor_dir, f"{sensor_subdir}_*")) if os.path.isdir(d)
     )

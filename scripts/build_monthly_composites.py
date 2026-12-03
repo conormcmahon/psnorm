@@ -164,14 +164,16 @@ def _process_one_month_star(args: tuple) -> str:
 def run(
     raw_root: str, output_root: str, *, months: set[tuple[int, int]] | None = None,
     block_rows: int = compositing.DEFAULT_BLOCK_ROWS, block_cols: int = compositing.DEFAULT_BLOCK_COLS,
-    gdal_cache_mb: int = compositing.DEFAULT_GDAL_CACHE_MB, workers: int = 1, log=print,
+    gdal_cache_mb: int = compositing.DEFAULT_GDAL_CACHE_MB, workers: int = 1,
+    product_name: str | None = None, log=print,
 ) -> None:
     gdal.SetCacheMax(gdal_cache_mb * 1024 * 1024)
 
+    product = compositing.resolve_product_name(raw_root, product_name, log=log)
     log("Discovering 4-band scenes...")
-    scenes_4b = discover_month_scenes(raw_root, "philadelphia4b", FOUR_BAND_SUFFIX, log=log)
+    scenes_4b = discover_month_scenes(raw_root, f"{product}4b", FOUR_BAND_SUFFIX, log=log)
     log("Discovering 8-band scenes...")
-    scenes_8b = discover_month_scenes(raw_root, "philadelphia8b", EIGHT_BAND_SUFFIX, log=log)
+    scenes_8b = discover_month_scenes(raw_root, f"{product}8b", EIGHT_BAND_SUFFIX, log=log)
 
     all_months = sorted(set(scenes_4b) | set(scenes_8b))
     if months is not None:
@@ -205,6 +207,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--raw-root", default="/mnt/e/E_Coast_PlanetScope/philadelphia/raw")
     parser.add_argument("--output-root", default="/mnt/e/E_Coast_PlanetScope/philadelphia/monthly_composites")
+    parser.add_argument("--product-name", default=None,
+                         help="raw product folder prefix: scenes are read from <raw-root>/<name>4b and "
+                              "<raw-root>/<name>8b (default: detected from --raw-root's folders)")
     parser.add_argument("--months", nargs="+", default=None,
                          help="restrict to specific YYYY-MM month(s) (default: every month found)")
     parser.add_argument("--block-rows", type=int, default=compositing.DEFAULT_BLOCK_ROWS)
@@ -225,7 +230,7 @@ def main():
     run(
         args.raw_root, args.output_root, months=months,
         block_rows=args.block_rows, block_cols=args.block_cols,
-        gdal_cache_mb=args.gdal_cache_mb, workers=args.workers,
+        gdal_cache_mb=args.gdal_cache_mb, workers=args.workers, product_name=args.product_name,
     )
 
 

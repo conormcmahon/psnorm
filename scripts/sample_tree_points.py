@@ -386,9 +386,14 @@ def points_values(dataset, cols, rows) -> list[list]:
 # The raster mounts intermittently fail opens and reads with "Bad file
 # descriptor" (stale cached entries); clearing the kernel caches
 # (PSNORM_IO_RECOVERY_CMD, as in psnorm's pipeline) and retrying clears it.
+# They also occasionally return short reads of intact files, which GDAL
+# reports as a failed TIFF tile read ("TIFFFillTile:Read error ... got N
+# bytes, expected M"); a genuinely damaged file still fails once the retries
+# run out.
 IO_RETRIES = 4
 IO_RETRY_DELAY_S = 30
-TRANSIENT_IO_ERRORS = ("Bad file descriptor", "No such file or directory", "Input/output error")
+TRANSIENT_IO_ERRORS = ("Bad file descriptor", "No such file or directory", "Input/output error",
+                       "TIFFFillTile:Read error", "TIFFFillStrip:Read error")
 
 
 def with_io_retry(fn, *args):
