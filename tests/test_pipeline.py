@@ -462,6 +462,7 @@ def test_run_pipeline_reads_registered_scenes_from_a_preferred_imagery_manifest(
         use_omnicloudmask=False, use_water_mask=False, use_vegetation_mask=False,
         min_reference_area_km2=0.001, min_overlap_pixels=100, min_fit_pixels=2,
         device="cpu", workers=None, min_observations=1, preferred_imagery_manifest=str(manifest),
+        write_normalized=True,
     )
     assert result.reference_scene_id == "20240101_120000_ref"
     assert registered_path in applied and tgt_path not in applied
@@ -580,3 +581,59 @@ def test_run_pipeline_with_a_composite_reference(tmp_path):
     for band in model.bands:
         assert not math.isnan(band.r2_all)
         assert recomputed[band.band_name] == pytest.approx((band.r2_all, band.rmse_before_all, band.rmse_after_all))
+
+
+def _run_small_pipeline(input_dir, output_dir, ref_path, **kw):
+    return pipeline.run_pipeline(
+        str(input_dir), str(output_dir), reference_path=ref_path,
+        use_omnicloudmask=False, use_water_mask=False, use_vegetation_mask=False,
+        min_reference_area_km2=0.001, min_overlap_pixels=100, min_fit_pixels=2,
+        device="cpu", workers=None, min_observations=1, **kw,
+    )
+
+
+def test_normalized_rasters_are_not_written_by_default(tmp_path):
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    ref_path, _ = _make_correlated_reference_and_target(input_dir)
+    output_dir = tmp_path / "output"
+
+    result = _run_small_pipeline(input_dir, output_dir, ref_path)
+    assert not (output_dir / "normalized").exists()
+    assert all(r.normalized_path is None for r in result.scene_results)
+    assert {r.status for r in result.scene_results} == {"reference", "fitted"}
+    assert all(os.path.exists(r.model_path) for r in result.scene_results)
+
+    # Resume needs only the models when no rasters are written.
+    again = _run_small_pipeline(input_dir, output_dir, ref_path)
+    assert {r.status for r in again.scene_results} == {"resumed"}
+
+
+def test_adjacent_pair_report_is_the_same_with_or_without_normalized_rasters(tmp_path):
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    ref_path, _ = _make_correlated_reference_and_target(input_dir)
+
+    without = _run_small_pipeline(input_dir, tmp_path / "without", ref_path)
+    with_rasters = _run_small_pipeline(input_dir, tmp_path / "with", ref_path, write_normalized=True)
+    assert all(os.path.exists(r.normalized_path) for r in with_rasters.scene_results)
+
+    (pair_without,) = without.pair_reports
+    (pair_with,) = with_rasters.pair_reports
+    assert pair_without.excluded_reason is None
+    assert pair_without.after == pair_with.after
+
+    # And "after" matches reading the written rasters directly.
+    (scene_a, res_a), (scene_b, res_b) = sorted(
+        ((s, r) for s in pipeline.io.discover_scenes(str(input_dir)) for r in with_rasters.scene_results
+         if r.scene_id == s.scene_id), key=lambda p: p[0].acquired)
+    info = pipeline.io.get_raster_info(scene_a.analytic_path)
+    window = (0, 0, info.width, info.height)
+    bands = pipeline.sensors.detect_band_names(scene_a.analytic_path)
+    mask = np.ones((info.height, info.width), dtype=bool)
+    from_rasters = pipeline.metrics.agreement_between(res_a.normalized_path, window, bands,
+                                                      res_b.normalized_path, window, bands, mask)
+    in_memory = pipeline.metrics.agreement_between(
+        scene_a.analytic_path, window, bands, scene_b.analytic_path, window, bands, mask,
+        model_a=pipeline.model_io.load_model(res_a.model_path), model_b=pipeline.model_io.load_model(res_b.model_path))
+    assert from_rasters == in_memory

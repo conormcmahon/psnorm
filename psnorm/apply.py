@@ -28,6 +28,19 @@ def _clip_for_dtype(arr: np.ndarray, gdal_dtype: int) -> np.ndarray:
     return np.clip(arr, rng[0], rng[1])
 
 
+def normalize_band_array(arr: np.ndarray, band_model, nodata: float | None, out_dtype: int) -> np.ndarray:
+    """`intercept + slope*x` for one band's pixels, clipped to `out_dtype`'s
+    range, nodata kept, cast to `out_dtype` -- exactly the values
+    apply_model writes, so callers can work with normalized pixels without
+    a normalized raster on disk (see metrics.agreement_between)."""
+    arr = arr.astype(np.float64)
+    transformed = band_model.intercept + band_model.slope * arr
+    transformed = _clip_for_dtype(transformed, out_dtype)
+    if nodata is not None:
+        transformed = np.where(arr == nodata, nodata, transformed)
+    return transformed.astype(gdal_array.GDALTypeCodeToNumericTypeCode(out_dtype))
+
+
 def apply_model(
     target_path: str,
     model: NormalizationModel,
@@ -51,7 +64,6 @@ def apply_model(
 
     if out_dtype is None:
         out_dtype = src_ds.GetRasterBand(1).DataType
-    np_dtype = gdal_array.GDALTypeCodeToNumericTypeCode(out_dtype)
 
     driver = gdal.GetDriverByName("GTiff")
     out_ds = driver.Create(
@@ -72,13 +84,8 @@ def apply_model(
 
     for row_off, n_rows in io.iter_row_blocks(height, block_rows):
         for src_band, out_band, band_model in zip(src_bands, out_bands, band_models):
-            arr = src_band.ReadAsArray(0, row_off, width, n_rows).astype(np.float64)
-            nodata = src_band.GetNoDataValue()
-            transformed = band_model.intercept + band_model.slope * arr
-            transformed = _clip_for_dtype(transformed, out_dtype)
-            if nodata is not None:
-                transformed = np.where(arr == nodata, nodata, transformed)
-            out_band.WriteArray(transformed.astype(np_dtype), 0, row_off)
+            arr = src_band.ReadAsArray(0, row_off, width, n_rows)
+            out_band.WriteArray(normalize_band_array(arr, band_model, src_band.GetNoDataValue(), out_dtype), 0, row_off)
 
     for out_band in out_bands:
         out_band.FlushCache()

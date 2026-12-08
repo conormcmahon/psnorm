@@ -28,3 +28,9 @@ def test_min_fit_pixels_option_is_passed_through():
 def test_every_forwarded_option_is_a_run_pipeline_argument():
     accepted = set(inspect.signature(pipeline.run_pipeline).parameters)
     assert set(_kwargs([])) <= accepted
+
+
+def test_normalized_rasters_are_off_unless_asked_for():
+    default = inspect.signature(pipeline.run_pipeline).parameters["write_normalized"].default
+    assert _kwargs([])["write_normalized"] is default is False
+    assert _kwargs(["--write-normalized"])["write_normalized"] is True

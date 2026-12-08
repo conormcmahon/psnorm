@@ -47,6 +47,20 @@ def _r2_rmse(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
     return r2, rmse
 
 
+def _read_band(path: str, window: io.Window, band_index: int, band_name: str, model) -> np.ndarray:
+    """One band of `window` as float64, normalized by `model` if given."""
+    if model is None:
+        return io.read_window_bands(path, window, [band_index])[0]
+    from .apply import normalize_band_array
+
+    dataset, (band,) = io.open_bands(path, [band_index])
+    xoff, yoff, xsize, ysize = window
+    arr = band.ReadAsArray(xoff, yoff, xsize, ysize)
+    normalized = normalize_band_array(arr, model.band(band_name), band.GetNoDataValue(), band.DataType)
+    dataset = None
+    return normalized.astype(np.float64)
+
+
 def agreement_between(
     path_a: str,
     window_a: io.Window,
@@ -57,7 +71,14 @@ def agreement_between(
     valid_mask: np.ndarray,
     *,
     common_bands: list[str] | None = None,
+    model_a=None,
+    model_b=None,
 ) -> AgreementResult:
+    """R^2/RMSE between `path_a` and `path_b` over `valid_mask`. With
+    `model_a`/`model_b` (a NormalizationModel), that raster's pixels are
+    normalized in memory first, giving the same values as reading the
+    raster apply.apply_model would write from it (so no normalized raster
+    is needed on disk)."""
     if common_bands is None:
         common_bands = [b for b in band_names_a if b in band_names_b]
     if not common_bands:
@@ -71,8 +92,8 @@ def agreement_between(
     for name in common_bands:
         idx_a = sensors.band_index(band_names_a, name)
         idx_b = sensors.band_index(band_names_b, name)
-        arr_a = io.read_window_bands(path_a, window_a, [idx_a])[0][valid_mask]
-        arr_b = io.read_window_bands(path_b, window_b, [idx_b])[0][valid_mask]
+        arr_a = _read_band(path_a, window_a, idx_a, name, model_a)[valid_mask]
+        arr_b = _read_band(path_b, window_b, idx_b, name, model_b)[valid_mask]
         r2, rmse = _r2_rmse(arr_a, arr_b)
         band_results.append(BandAgreement(band_name=name, r2=r2, rmse=rmse))
         pooled_a.append(arr_a)

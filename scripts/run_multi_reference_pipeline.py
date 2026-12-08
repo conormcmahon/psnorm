@@ -6,7 +6,7 @@ reach every scene across a wide area-of-interest).
 
 Usage:
     .venv/bin/python scripts/run_multi_reference_pipeline.py --input DIR --output DIR [--scene-log FILE] \\
-        [--no-omnicloudmask] [--workers N] [--resume no|yes|validate] [--device auto|cpu|gpu] \\
+        [--no-omnicloudmask] [--workers N] [--resume no|yes|validate] [--device auto|cpu|gpu] [--write-normalized] \\
         [--ncp-threshold F] [--invariance-frequency-threshold F] \\
         [--dsm-path PATH] [--dsm-height-units m|ft] [--max-slope-deg F] \\
         [--roughness-window-radius-px N] [--roughness-max-deg F] \\
@@ -39,6 +39,7 @@ def _run_pipeline_kwargs(args):
     return dict(
         use_omnicloudmask=not args.no_omnicloudmask,
         resume=args.resume,
+        write_normalized=args.write_normalized,
         device=args.device,
         ncp_threshold=args.ncp_threshold,
         invariance_frequency_threshold=args.invariance_frequency_threshold,
@@ -67,6 +68,9 @@ def add_pipeline_arguments(parser):
     parser.add_argument("--workers", default="cpu")
     parser.add_argument("--resume", default="validate", choices=["no", "yes", "validate"])
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "gpu"])
+    parser.add_argument("--write-normalized", action="store_true",
+                        help="also write every scene's normalized raster to normalized/ (off by default: they "
+                             "take most of the output space, and tree sampling applies models/*_model.json itself)")
     parser.add_argument("--ncp-threshold", type=float, default=normalize.DEFAULT_NCP_THRESHOLD)
     parser.add_argument("--invariance-frequency-threshold", type=float,
                         default=normalize.DEFAULT_INVARIANCE_FREQUENCY_THRESHOLD)

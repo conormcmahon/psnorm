@@ -487,7 +487,10 @@ output_folder/
   consensus/{times_evaluated,times_invariant,frequency,consensus_mask}.tif
   models/{scene_id}_model.json          final per-band gain/offset
   ransac_inliers/{scene_id}_{band}.tif  final RANSAC inlier pixels for that band's fit (see "Outlier handling")
-  normalized/{scene_id}_normalized.tif  corrected scene (every pixel, unmasked, always native resolution)
+  normalized/{scene_id}_normalized.tif  corrected scene (every pixel, unmasked, always native resolution);
+                                        only with write_normalized=True / --write-normalized (off by default --
+                                        the model JSON is all downstream steps need, and these rasters are most
+                                        of the output's size)
   adjacent_pair_report.csv, summary.md
   spectral_coverage_report.csv          per-scene, per-band invariant-target spectral coverage (see below)
 ```

@@ -86,6 +86,7 @@ def main():
         use_omnicloudmask=not args.no_omnicloudmask,
         workers=workers,
         resume=args.resume,
+        write_normalized=True,  # scripts/sample_test_points.py reads normalized/
         device=args.device,
         ncp_threshold=args.ncp_threshold,
         invariance_frequency_threshold=args.invariance_frequency_threshold,

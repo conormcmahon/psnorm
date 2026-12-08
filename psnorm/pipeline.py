@@ -494,6 +494,7 @@ class PipelineConfig:
     min_observations: int
     min_overlap_pixels: int
     resume: Literal["no", "yes", "validate"]
+    write_normalized: bool  # write normalized/<scene>_normalized.tif; off by default (see run_pipeline)
     block_rows: int
     target_downsample_factor: int  # 1 == disabled; see downsample_targets/downsample_resolution_m
     outlier_abs_threshold_dn: float | None
@@ -881,7 +882,11 @@ def _fit_settings(config: PipelineConfig) -> dict:
     }
 
 
-def _target_model_reusable(model_path: str, normalized_path: str, config: PipelineConfig) -> bool:
+def _scene_output_paths(model_path: str, normalized_path: str | None) -> list[str]:
+    return [model_path] + ([normalized_path] if normalized_path is not None else [])
+
+
+def _target_model_reusable(model_path: str, normalized_path: str | None, config: PipelineConfig) -> bool:
     """Like _existing_outputs_reusable, but additionally invalidated when
     the saved model was fit under a *different* invariance_frequency_
     threshold/min_observations than the current config -- both change which
@@ -893,7 +898,7 @@ def _target_model_reusable(model_path: str, normalized_path: str, config: Pipeli
     fit settings (_fit_settings) differ from the current ones. Only meaningful for target
     scenes -- the reference's own model is always the fixed identity
     transform regardless of these thresholds."""
-    if not _existing_outputs_reusable([model_path, normalized_path], config.resume):
+    if not _existing_outputs_reusable(_scene_output_paths(model_path, normalized_path), config.resume):
         return False
     try:
         model = model_io.load_model(model_path)
@@ -908,13 +913,14 @@ def _target_model_reusable(model_path: str, normalized_path: str, config: Pipeli
 
 def _process_reference_scene(scene: io.Scene, band_names: list[str], config: PipelineConfig) -> SceneResult:
     model_path = _model_path(config.output_dir, scene.scene_id)
-    normalized_path = _normalized_path(config.output_dir, scene.scene_id)
-    if _existing_outputs_reusable([model_path, normalized_path], config.resume):
+    normalized_path = _normalized_path(config.output_dir, scene.scene_id) if config.write_normalized else None
+    if _existing_outputs_reusable(_scene_output_paths(model_path, normalized_path), config.resume):
         return SceneResult(scene.scene_id, "resumed", model_path=model_path, normalized_path=normalized_path)
 
     model = normalize.identity_model(band_names, scene.scene_id)
     model_io.save_model(model, model_path)
-    apply.apply_model(scene.analytic_path, model, normalized_path, band_names)
+    if normalized_path is not None:
+        apply.apply_model(scene.analytic_path, model, normalized_path, band_names)
     return SceneResult(scene.scene_id, "reference", model_path=model_path, normalized_path=normalized_path)
 
 
@@ -1088,7 +1094,7 @@ def _detect_candidates_for_scene(scene: io.Scene, config: PipelineConfig) -> Can
 
 def _finalize_target_scene(scene: io.Scene, outcome: CandidateOutcome, config: PipelineConfig) -> SceneResult:
     model_path = _model_path(config.output_dir, scene.scene_id)
-    normalized_path = _normalized_path(config.output_dir, scene.scene_id)
+    normalized_path = _normalized_path(config.output_dir, scene.scene_id) if config.write_normalized else None
     if _target_model_reusable(model_path, normalized_path, config):
         # Re-derive the fallback count from the saved model rather than
         # defaulting to 0 -- summary.md's tally otherwise silently omits
@@ -1163,7 +1169,8 @@ def _finalize_target_scene(scene: io.Scene, outcome: CandidateOutcome, config: P
     full_model = replace(fitted, band_names=target_band_names, bands=full_bands, fit_settings=_fit_settings(config))
 
     model_io.save_model(full_model, model_path)
-    apply.apply_model(scene.analytic_path, full_model, normalized_path, target_band_names, block_rows=config.block_rows)
+    if normalized_path is not None:
+        apply.apply_model(scene.analytic_path, full_model, normalized_path, target_band_names, block_rows=config.block_rows)
     n_identity_fallback_bands = sum(1 for b in full_model.bands if b.identity_fallback)
     return SceneResult(scene.scene_id, "fitted", model_path=model_path, normalized_path=normalized_path,
                         spectral_coverage=spectral_coverage, n_identity_fallback_bands=n_identity_fallback_bands)
@@ -1346,7 +1353,13 @@ def _compute_pair_report(
                            excluded_reason=f"only {n_valid} jointly-valid pixels (< {min_overlap_pixels})")
 
     before = metrics.agreement_between(scene_a.analytic_path, window_a, band_names_a, scene_b.analytic_path, window_b, band_names_b, joint_mask)
-    after = metrics.agreement_between(res_a.normalized_path, window_a, band_names_a, res_b.normalized_path, window_b, band_names_b, joint_mask)
+    # "after" normalizes the same pixels in memory with each scene's saved
+    # model -- identical to reading its normalized raster, which may not
+    # have been written (run_pipeline's write_normalized).
+    after = metrics.agreement_between(
+        scene_a.analytic_path, window_a, band_names_a, scene_b.analytic_path, window_b, band_names_b, joint_mask,
+        model_a=model_io.load_model(res_a.model_path), model_b=model_io.load_model(res_b.model_path),
+    )
 
     return PairReport(
         scene_a=scene_a.scene_id, scene_b=scene_b.scene_id, time_a=time_a, time_b=time_b,
@@ -1407,6 +1420,7 @@ def run_pipeline(
     min_observations: int = 2,
     min_overlap_pixels: int = 500,
     resume: Literal["no", "yes", "validate"] = "validate",
+    write_normalized: bool = False,  # also write each scene's normalized raster (normalized/); models/ alone are enough downstream
     workers: Literal["cpu"] | int | None = "cpu",
     block_rows: int = io.DEFAULT_BLOCK_ROWS,
     downsample_targets: bool = False,
@@ -1490,7 +1504,7 @@ def run_pipeline(
             f"small number) when device='gpu'/'auto' resolves to gpu."
         )
 
-    for sub in ("masks", "candidates", "consensus", "models", "normalized", "ransac_inliers"):
+    for sub in ("masks", "candidates", "consensus", "models", "ransac_inliers") + (("normalized",) if write_normalized else ()):
         os.makedirs(os.path.join(output_folder, sub), exist_ok=True)
 
     if reference_composite is not None:
@@ -1568,6 +1582,7 @@ def run_pipeline(
         min_observations=min_observations,
         min_overlap_pixels=min_overlap_pixels,
         resume=resume,
+        write_normalized=write_normalized,
         block_rows=block_rows,
         target_downsample_factor=target_downsample_factor,
         outlier_abs_threshold_dn=outlier_abs_threshold_dn,
