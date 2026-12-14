@@ -14,6 +14,7 @@ out of the (sensor/CRS-agnostic) planet_georeg_opencv library.
 from __future__ import annotations
 
 import fcntl
+import glob
 import hashlib
 import json
 import math
@@ -21,6 +22,7 @@ import os
 import re
 import shutil
 import tempfile
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -90,9 +92,11 @@ def ensure_single_stat_cache(composite_path: str, *, stat: str = "median", cache
     doing when the composites are on slow storage, since a window read
     for a large scene touches hundreds of MB of this file (measured: 20 s
     of a 126 s scene when it was read uncached from a 90 MB/s disk).
-    Returns the existing cache path
-    immediately if it's already there -- this function does not detect a
-    composite that has since changed on disk.
+    Returns the existing cache path if it's already there and has the
+    composite's grid (size, geotransform, CRS); one with another grid -- e.g.
+    the same-named composite of another site, in a cache_dir shared between
+    sites -- is rebuilt. A composite whose pixel values changed on the same
+    grid is not detected.
     """
     if cache_dir is None:
         cache_dir = os.path.join(os.path.dirname(composite_path), ".composite_reference_cache")
@@ -100,7 +104,25 @@ def ensure_single_stat_cache(composite_path: str, *, stat: str = "median", cache
     base = os.path.splitext(os.path.basename(composite_path))[0]
     cache_path = os.path.join(cache_dir, f"{base}_{stat}.tif")
     if os.path.exists(cache_path):
-        return cache_path
+        # The name alone does not identify the composite: a cache directory
+        # shared between sites holds e.g. solstice_2018_median.tif for
+        # whichever site built it first. Rebuild one whose grid differs.
+        cached, source = io.get_raster_info(cache_path), io.get_raster_info(composite_path)
+        if (cached.width, cached.height, tuple(cached.geotransform), cached.crs) == \
+                (source.width, source.height, tuple(source.geotransform), source.crs):
+            return cache_path
+        warnings.warn(f"'{cache_path}' was built from a different composite (another grid); "
+                      f"rebuilding it from '{composite_path}'")
+        # Everything derived from the old cache goes with it: its band
+        # coverage and reference keypoints (see band_coverage and
+        # ensure_reference_keypoints) are named after it too.
+        stem = os.path.splitext(cache_path)[0]
+        for derived in [stem + ".band_coverage.json"] + glob.glob(glob.escape(stem) + ".keypoints_*"):
+            if os.path.isdir(derived):
+                shutil.rmtree(derived)
+            elif os.path.exists(derived):
+                os.remove(derived)
+        os.remove(cache_path)
 
     suffix = f"_{stat}"
     names = composite_band_names(composite_path)

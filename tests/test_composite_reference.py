@@ -234,3 +234,28 @@ def test_scene_band_names_from_file_names():
     scenes = [Scene("a", "/r/a_3B_AnalyticMS_SR_harmonized_clip.tif", None, None, None),
               Scene("b", "/r/b_3B_AnalyticMS_SR_8b_harmonized_clip.tif", None, None, None)]
     assert cref.scene_band_names(scenes) == {"a": ["blue", "green", "red", "nir"], "b": EIGHT_BANDS}
+
+
+def test_single_stat_cache_from_another_composite_of_the_same_name_is_rebuilt(tmp_path):
+    # Two sites' solstice_2018.tif sharing one cache directory: the second
+    # must not read the first's cache, band coverage or keypoints.
+    cache_dir = str(tmp_path / "cache")
+    site_a, site_b = tmp_path / "a", tmp_path / "b"
+    site_a.mkdir()
+    site_b.mkdir()
+    path_a, path_b = str(site_a / "solstice_2018.tif"), str(site_b / "solstice_2018.tif")
+    _make_composite(path_a)
+    _make_composite(path_b, origin=(600000.0, 4300000.0))
+    cache_a = cref.ensure_single_stat_cache(path_a, cache_dir=cache_dir)
+    cref.band_coverage(path_a, cache_dir=cache_dir)
+    stale_keypoints = os.path.splitext(cache_a)[0] + ".keypoints_s1p000_abc"
+    os.makedirs(stale_keypoints)
+    with pytest.warns(UserWarning, match="different composite"):
+        cache_b = cref.ensure_single_stat_cache(path_b, cache_dir=cache_dir)
+    assert cache_b == cache_a
+    assert io.get_raster_info(cache_b).geotransform == io.get_raster_info(path_b).geotransform
+    assert not os.path.exists(stale_keypoints)
+    assert not os.path.exists(os.path.splitext(cache_b)[0] + ".band_coverage.json")
+    # and the overlap test now passes for a window of site b
+    window = cref.extract_reference_window(path_b, io.get_raster_info(path_b), ["red", "nir"], cache_dir=cache_dir)
+    assert window.shape[0] == 2

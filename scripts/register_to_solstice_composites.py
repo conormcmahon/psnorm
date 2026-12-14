@@ -827,6 +827,7 @@ def main():
                             cached={t["analytic_path"]: t for t in cached or []},
                             min_file_age_s=args.min_file_age_minutes * 60)
         if args.task_cache and not args.dry_run:
+            os.makedirs(os.path.dirname(os.path.abspath(args.task_cache)), exist_ok=True)
             with open(args.task_cache, "w") as f:
                 json.dump(tasks, f)
     # Cached entries are independent of the output directory.

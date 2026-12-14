@@ -42,6 +42,23 @@ and the scene-and-band fields are written once, to
 underscore keeps it out of a dataset read of the point folders). Join the
 two on scene_id and band to get the full rows. The full and slim layouts can
 be finalized from the same staging, to different --output folders.
+
+Groups of trees instead of one folder per tree: put tree_group in
+--partition-by (e.g. genus,tree_group). Each point gets a tree_group
+number: within each value of the partition fields before it (genus here),
+the points are ordered by id as text and numbered in runs of
+--trees-per-group (default 5000), starting at 1 -- the grouping of
+scripts/sample_and_filter_trees.py, which reproduces an R script that did
+this by hand. One file per tree made a dataset of many very small files,
+which is slow to read and write. Unlike sample_and_filter_trees.py (which
+groups only the trees that have samples), the groups here count every point
+in --points.
+
+Whenever the point-level partition fields do not include the id (e.g.
+genus,tree_group, or genus alone), points are put into buckets whole
+partitions at a time, so that each partition is written by one bucket and
+ends up as one file. Few, large partitions therefore mean few, large
+buckets: lower --trees-per-group if finalizing runs short of memory.
 """
 from __future__ import annotations
 
@@ -77,6 +94,8 @@ TREE_COLUMNS = ["date", "year", "month", "acquired", "scene_id", "band", "band_i
                 "reflectance_original", "reflectance_affine", "reflectance_tps", "selected_reflectance",
                 "udm2_clear", "pixel_col", "pixel_row"]
 SCENE_TABLE_NAME = "_scene_bands.parquet"
+TREE_GROUP = "tree_group"  # computed point field; see the module docstring
+DEFAULT_TREES_PER_GROUP = 5000
 
 
 def staging_dir(args) -> str:
@@ -86,6 +105,55 @@ def staging_dir(args) -> str:
 def partition_fields(args) -> list[str]:
     fields = [f.strip() for f in (args.partition_by or args.id_field).split(",") if f.strip()]
     return fields
+
+
+def add_tree_groups(points, args, extra_fields) -> tuple[list, list[str]]:
+    """(points, extra fields) with each point's tree_group added to its
+    extra fields when --partition-by has tree_group (else the points as
+    given): within each value of the point fields before tree_group in
+    --partition-by, points ordered by id as text, numbered 1, 2, ... in runs
+    of --trees-per-group."""
+    fields = partition_fields(args)
+    base = [f for f in extra_fields if f != TREE_GROUP]
+    if TREE_GROUP not in fields:
+        return points, base
+    scope = [f for f in fields[:fields.index(TREE_GROUP)] if f in base]
+    per_group = getattr(args, "trees_per_group", None) or DEFAULT_TREES_PER_GROUP
+    members: dict[tuple, list[int]] = {}
+    for k, (_, _, _, extra) in enumerate(points):
+        members.setdefault(tuple(extra.get(f) for f in scope), []).append(k)
+    out = list(points)
+    for ks in members.values():
+        ks.sort(key=lambda k: str(points[k][0]))
+        for i, k in enumerate(ks):
+            pid, lon, lat, extra = points[k]
+            out[k] = (pid, lon, lat, {**extra, TREE_GROUP: i // per_group + 1})
+    return out, base + [TREE_GROUP]
+
+
+def bucket_assignment(points, args, extra_fields) -> np.ndarray:
+    """Each point's staging bucket. Points are split into --buckets runs of
+    point_order; but where the point-level partition fields leave out the id
+    (so a partition holds many points), whole partitions go to one bucket,
+    since each bucket writes complete partition files."""
+    n = len(points)
+    rank = point_order(points, args, extra_fields)
+    keys = [f for f in partition_fields(args) if f in extra_fields]
+    if n == 0 or not keys or args.id_field in partition_fields(args):
+        return (rank * args.buckets // max(1, n)).astype(np.int32)
+    order = np.argsort(rank)
+    part = np.zeros(n, dtype=np.int64)
+    previous = None
+    index = -1
+    for i, k in enumerate(order):
+        key = tuple(points[k][3].get(f) for f in keys)
+        if key != previous:
+            index += 1
+            previous = key
+        part[i] = index
+    bucket = np.empty(n, dtype=np.int32)
+    bucket[order] = (part * args.buckets // (index + 1)).astype(np.int32)
+    return bucket
 
 
 def point_order(points, args, extra_fields) -> np.ndarray:
@@ -198,12 +266,24 @@ def sample_to_staging(ctx, tasks, args, extra_fields) -> None:
     staging = staging_dir(args)
     for sub in ("points", "scenes", "done"):
         os.makedirs(os.path.join(staging, sub), exist_ok=True)
-    rank = point_order(ctx.points, args, extra_fields)
-    bucket_of = (rank * args.buckets // max(1, len(ctx.points))).astype(np.int32)
-    with open(os.path.join(staging, "settings.json"), "w") as f:
-        json.dump({"points": os.path.abspath(args.points), "n_points": len(ctx.points), "buckets": args.buckets,
-                   "id_field": args.id_field, "extra_fields": extra_fields,
-                   "partition_by": partition_fields(args)}, f)
+    bucket_of = bucket_assignment(ctx.points, args, extra_fields)
+    settings = {"points": os.path.abspath(args.points), "n_points": len(ctx.points), "buckets": args.buckets,
+                "id_field": args.id_field, "extra_fields": extra_fields, "partition_by": partition_fields(args)}
+    if TREE_GROUP in partition_fields(args):
+        settings["trees_per_group"] = getattr(args, "trees_per_group", None) or DEFAULT_TREES_PER_GROUP
+    settings_path = os.path.join(staging, "settings.json")
+    if os.path.exists(settings_path):
+        # Staged rows are already in buckets: resuming with other partition
+        # settings would mix two bucketings.
+        with open(settings_path) as f:
+            previous = json.load(f)
+        changed = [k for k in ("buckets", "partition_by", "trees_per_group", "id_field", "extra_fields")
+                   if previous.get(k) != settings.get(k)]
+        if changed and _done_scenes(staging)[0]:
+            raise SystemExit(f"staging {staging} was started with different {', '.join(changed)} "
+                             f"({ {k: previous.get(k) for k in changed} }); use a new --staging-dir")
+    with open(settings_path, "w") as f:
+        json.dump(settings, f)
     done, _ = _done_scenes(staging)
     todo = [t for t in tasks if t["scene_id"] not in done]
     shard = (args.shard or "1/1").replace("/", "of")
@@ -281,6 +361,10 @@ def _point_table(points, args, extra_fields) -> pa.Table:
     else:
         columns = {args.id_field: pa.array(ids, type=pa.string())}
     for f in extra_fields:
+        if f == TREE_GROUP:
+            # int32, as a tree_group=N folder is read back
+            columns[f] = pa.array([p[3][f] for p in points], type=pa.int32())
+            continue
         columns[f] = pa.array([None if p[3].get(f) in ("", None) else str(p[3].get(f)) for p in points],
                               type=pa.string())
     return pa.table(columns)
@@ -426,7 +510,9 @@ def finalize(args, extra_fields, workers: int = 1, buckets: list[int] | None = N
     scenes = pa.concat_tables([pq.read_table(p) for p in scene_files], promote_options="permissive")
     scenes_path = os.path.join(staging, "scenes_all.parquet")
     pq.write_table(scenes, scenes_path)
-    points = stp.read_points(args.points, args.id_field, extra_fields)
+    base_fields = [f for f in extra_fields if f != TREE_GROUP]
+    points, extra_fields = add_tree_groups(stp.read_points(args.points, args.id_field, base_fields), args,
+                                           base_fields)
     points_path = os.path.join(staging, "points_all.parquet")
     pq.write_table(_point_table(points, args, extra_fields), points_path)
 

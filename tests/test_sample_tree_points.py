@@ -398,3 +398,58 @@ def test_parquet_slim_layout_joins_back_to_the_full_rows(tmp_path):
     expected = expected.sort_values(key).reset_index(drop=True)
     assert sorted(joined.columns) == sorted(expected.columns)
     pd.testing.assert_frame_equal(joined[expected.columns], expected, check_categorical=False)
+
+
+def test_parquet_tree_groups_write_one_complete_file_per_group(tmp_path):
+    # Three Acer trees and one Quercus tree in groups of two. Points are
+    # ordered by id as text (11, 7, 9 | 5), and with more buckets than
+    # partitions each group must still come from a single bucket (one
+    # file, no rows lost to a second bucket's file of the same name).
+    import types
+    import pandas as pd
+    import point_samples_parquet as psp
+    points, samples = _fake_samples()
+    points.append(("9", -75.4, 39.6, {"genus": "Acer"}))
+    for s in samples:                                 # tree 9 is on every scene, as a copy of tree 11
+        s.point_index = np.append(s.point_index, 3)
+        s.cols, s.rows = np.append(s.cols, 1), np.append(s.rows, 1)
+        s.values = {k: (None if v is None else np.vstack([v, v[:1]])) for k, v in s.values.items()}
+        s.clear = np.append(s.clear, 1.0)
+    points_csv = tmp_path / "points.csv"
+    with open(points_csv, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["TREEID", "GENUS", "LON", "LAT"])
+        for pid, lon, lat, extra in points:
+            w.writerow([pid, extra["genus"], lon, lat])
+    args = types.SimpleNamespace(points=str(points_csv), id_field="treeid", partition_by="genus,tree_group",
+                                 trees_per_group=2, staging_dir=str(tmp_path / "staging"),
+                                 output=str(tmp_path / "out"), buckets=8, flush_rows=5, shard=None, layout="slim")
+    read, extra = psp.add_tree_groups(stp.read_points(str(points_csv), "treeid", ["genus"]), args, ["genus"])
+    assert extra == ["genus", "tree_group"]
+    assert {p[0]: p[3]["tree_group"] for p in read} == {"11": 1, "7": 1, "9": 2, "5": 1}
+
+    class Ctx:
+        points = read
+
+        def sample_scene(self, task):
+            return {s.scene_fields["scene_id"]: s for s in samples}[task["scene_id"]]
+
+    psp.sample_to_staging(Ctx(), [{"scene_id": s.scene_fields["scene_id"]} for s in samples], args, extra)
+    psp.finalize(args, ["genus"])                     # as --finalize-only passes it: tree_group re-derived
+    assert sorted(os.listdir(os.path.join(args.output, "genus=Acer"))) == ["tree_group=1", "tree_group=2"]
+    for group in ("tree_group=1", "tree_group=2"):
+        assert os.listdir(os.path.join(args.output, "genus=Acer", group)) == ["part-0.parquet"]
+    got = pd.read_parquet(args.output)
+    expected_rows = sum(len(s.point_index) for s in samples) * 2      # two bands
+    assert len(got) == expected_rows
+    assert got.groupby("treeid").tree_group.first().astype(int).to_dict() == {5: 1, 7: 1, 9: 2, 11: 1}
+
+    # Restaging into the same folder with other grouping settings is refused.
+    with pytest.raises(SystemExit, match="different"):
+        psp.sample_to_staging(Ctx(), [], types.SimpleNamespace(**{**vars(args), "trees_per_group": 3}), extra)
+
+
+def test_missing_task_cache_is_a_clear_error(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        stp.main(["--points", "p.gpkg", "--task-cache", str(tmp_path / "nope.json"), "--output", "o.csv"])
+    assert "no task cache" in capsys.readouterr().err

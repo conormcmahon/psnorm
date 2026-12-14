@@ -761,7 +761,12 @@ def main(argv: list[str] | None = None):
                              "--output directory, partitioned by --partition-by (see point_samples_parquet.py)")
     parser.add_argument("--partition-by", default=None,
                         help="parquet: comma-separated partition folders, highest level first (default: the "
-                             "--id-field alone, e.g. genus,treeid); rows within each are sorted by date")
+                             "--id-field alone, e.g. genus,treeid); rows within each are sorted by date. "
+                             "tree_group puts --trees-per-group points in each folder instead of one (e.g. "
+                             "genus,tree_group; see point_samples_parquet.py)")
+    parser.add_argument("--trees-per-group", type=int, default=5000,
+                        help="parquet with tree_group in --partition-by: points per tree_group, numbered within "
+                             "each value of the partition fields before it, points ordered by id as text")
     parser.add_argument("--staging-dir", default=None,
                         help="parquet: where the per-scene samples are staged before being arranged into the "
                              "partitions (default: <output>/_staging); kept until the dataset is complete")
@@ -780,9 +785,19 @@ def main(argv: list[str] | None = None):
     args = parser.parse_args(argv)
     if args.composite and not args.normalization_dir:
         parser.error("--composite needs --normalization-dir")
+    if args.trees_per_group < 1:
+        parser.error("--trees-per-group must be at least 1")
+    if not (args.format == "parquet" and args.finalize_only) and not os.path.exists(args.task_cache):
+        parser.error(f"no task cache at {args.task_cache}: give --task-cache the --task-cache file "
+                     f"register_to_solstice_composites.py wrote for this site")
     if any("=" not in g for g in args.group_dir):
         parser.error("--group-dir takes COMPOSITE=FOLDER")
     group_dirs = dict(g.split("=", 1) for g in args.group_dir)
+    # Folders for the outputs (a parquet --output is created when it is written).
+    if args.format == "csv":
+        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+    if args.tmp_dir:
+        os.makedirs(args.tmp_dir, exist_ok=True)
 
     if args.format == "parquet" and args.finalize_only:
         import point_samples_parquet as psp
@@ -832,7 +847,10 @@ def main(argv: list[str] | None = None):
     years = {y.strip() for y in years.split(",") if y.strip()}
     months = {int(m) for m in months.split(",") if m.strip()}
     points = read_points(args.points, args.id_field, extra_fields)
-    assignment = read_assignment(args.normalization_dir) if args.normalization_dir else {}
+    if args.format == "parquet":
+        import point_samples_parquet as psp
+        points, extra_fields = psp.add_tree_groups(points, args, extra_fields)
+    assignment =read_assignment(args.normalization_dir) if args.normalization_dir else {}
     with open(args.task_cache) as f:
         tasks = [t for t in json.load(f)
                  if (not years or t["acquired"][:4] in years) and (not months or int(t["acquired"][5:7]) in months)
