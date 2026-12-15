@@ -122,6 +122,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="report what each swap would run, and stop")
     add_pipeline_arguments(parser)
     args = parser.parse_args()
+    pio.set_path_map(args.path_map)
     try:
         swaps = parse_swaps(args.swap)
     except ValueError as exc:

@@ -753,6 +753,7 @@ def main():
     parser.add_argument("--refresh-task-cache", action="store_true",
                         help="rediscover the raw archive, reusing --task-cache's entries and reading headers only "
                              "for scenes not in it, and save the result back (for scenes added since it was made)")
+    io.add_path_map_argument(parser)
     parser.add_argument("--min-file-age-minutes", type=float, default=0.0,
                         help="when discovering, leave out scenes whose files were modified or copied in this recently "
                              "(possibly still being copied); a later --refresh-task-cache run picks them up")
@@ -775,6 +776,7 @@ def main():
     registration.add_registration_arguments(parser)
     registration.add_acceptance_arguments(parser)
     args = parser.parse_args()
+    io.set_path_map(args.path_map)
 
     if args.threads_per_worker > 0:
         # Inherited by the worker processes, which read these as they
@@ -818,6 +820,10 @@ def main():
     if args.task_cache and os.path.exists(args.task_cache):
         with open(args.task_cache) as f:
             cached = json.load(f)
+        for t in cached:   # saved paths, maybe from a drive mounted elsewhere then (--path-map)
+            for key in ("analytic_path", "udm2_path", "reference_path"):
+                if t.get(key):
+                    t[key] = io.remap_path(t[key])
         print(f"Loaded {len(cached)} scenes from task cache {args.task_cache}", flush=True)
     if cached is not None and not args.refresh_task_cache:
         tasks = cached

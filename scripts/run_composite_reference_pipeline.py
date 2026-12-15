@@ -88,6 +88,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="write the assignment and stop")
     add_pipeline_arguments(parser)
     args = parser.parse_args()
+    pio.set_path_map(args.path_map)
 
     scenes = pio.discover_scenes(args.input, recursive=True)
     if not scenes:

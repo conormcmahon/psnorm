@@ -96,6 +96,7 @@ from rasterio.crs import CRS  # noqa: E402
 from rasterio.warp import transform  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from psnorm import io as pio  # noqa: E402
 from psnorm import masking, model_io, normalize, pipeline, sensors  # noqa: E402
 
 gdal.UseExceptions()
@@ -337,7 +338,7 @@ def read_preferred_paths(path: str) -> dict:
     if not os.path.exists(path):
         return {}
     with open(path, newline="") as f:
-        return {row["scene_id"]: row["preferred_analytic_path"] for row in csv.DictReader(f)}
+        return {row["scene_id"]: pio.remap_path(row["preferred_analytic_path"]) for row in csv.DictReader(f)}
 
 
 def read_manifest(output_dir: str) -> dict:
@@ -781,8 +782,10 @@ def main(argv: list[str] | None = None):
                              "<output>/_scene_bands.parquet (join on scene_id, band)")
     parser.add_argument("--finalize-only", action="store_true",
                         help="parquet: only arrange already-staged samples into the final partitions")
+    pio.add_path_map_argument(parser)
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
+    pio.set_path_map(args.path_map)
     if args.composite and not args.normalization_dir:
         parser.error("--composite needs --normalization-dir")
     if args.trees_per_group < 1:
@@ -855,6 +858,10 @@ def main(argv: list[str] | None = None):
         tasks = [t for t in json.load(f)
                  if (not years or t["acquired"][:4] in years) and (not months or int(t["acquired"][5:7]) in months)
                  and (not args.composite or assignment.get(t["scene_id"]) == args.composite)]
+    for t in tasks:   # paths saved by registration, maybe on a drive mounted elsewhere then
+        for key in ("analytic_path", "udm2_path", "output_path", "reference_path"):
+            if t.get(key):
+                t[key] = pio.remap_path(t[key])
     tasks.sort(key=lambda t: t["acquired"])
     if args.shard:
         k, n = (int(v) for v in args.shard.split("/"))

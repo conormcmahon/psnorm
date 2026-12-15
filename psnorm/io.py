@@ -24,6 +24,47 @@ gdal.UseExceptions()
 
 DEFAULT_BLOCK_ROWS = 512
 
+# Path prefixes to rewrite in paths read back from files an earlier run
+# saved (registration's task cache, preferred_imagery.csv), for when the
+# drive is mounted somewhere else now: "OLD=NEW;OLD2=NEW2". Kept in the
+# environment so the worker processes the scripts start apply it too.
+PATH_MAP_ENV = "PSNORM_PATH_MAP"
+PATH_MAP_HELP = ("OLD=NEW: read file paths that earlier runs saved (registration's task cache, "
+                 "preferred_imagery.csv) with the leading folder OLD replaced by NEW, e.g. /mnt/f=/mnt/e when the "
+                 "drive was mounted at /mnt/f when they were written. Repeatable. Off by default")
+
+
+def add_path_map_argument(parser) -> None:
+    parser.add_argument("--path-map", action="append", default=[], metavar="OLD=NEW", help=PATH_MAP_HELP)
+
+
+def set_path_map(items) -> None:
+    """Make remap_path apply `items` (--path-map OLD=NEW values), in this
+    process and in those it starts."""
+    if not items:
+        return
+    for item in items:
+        old, sep, new = item.partition("=")
+        if not sep or not old or not new:
+            raise SystemExit(f"--path-map takes OLD=NEW, got {item!r}")
+    os.environ[PATH_MAP_ENV] = ";".join(items)
+
+
+def remap_path(path):
+    """`path` with the first matching --path-map prefix replaced (whole
+    folder names only: /mnt/f does not match /mnt/foo)."""
+    spec = os.environ.get(PATH_MAP_ENV)
+    if not spec or not path:
+        return path
+    for item in spec.split(";"):
+        old, _, new = item.partition("=")
+        old, new = old.rstrip("/") or "/", new.rstrip("/") or "/"
+        if path == old:
+            return new
+        if path.startswith(old.rstrip("/") + "/"):
+            return os.path.join(new, path[len(old.rstrip("/")) + 1:])
+    return path
+
 
 def gdal_thread_count() -> str:
     """Value for GDAL's NUM_THREADS option (tile compression/decompression

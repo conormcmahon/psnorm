@@ -453,3 +453,30 @@ def test_missing_task_cache_is_a_clear_error(tmp_path, capsys):
     with pytest.raises(SystemExit):
         stp.main(["--points", "p.gpkg", "--task-cache", str(tmp_path / "nope.json"), "--output", "o.csv"])
     assert "no task cache" in capsys.readouterr().err
+
+
+def test_path_map_rewrites_the_task_cache_paths(tmp_path, monkeypatch):
+    import json
+    monkeypatch.delenv("PSNORM_PATH_MAP", raising=False)
+    points_csv = tmp_path / "points.csv"
+    points_csv.write_text("TREEID,LON,LAT\n1,-75.1,40.0\n")
+    cache = tmp_path / "tasks.json"
+    cache.write_text(json.dumps([{"scene_id": "s1", "acquired": "2023-07-01T15:00:00",
+                                  "analytic_path": "/mnt/f/site/raw/s1.tif", "udm2_path": "/mnt/f/site/raw/s1_udm2.tif",
+                                  "output_path": "/mnt/f/site/affine/s1.tif", "output_relpath": "s1.tif",
+                                  "reference_path": "/mnt/f/site/comp/solstice_2023.tif"}]))
+    seen = []
+
+    class Ctx:
+        def __init__(self, *a):
+            pass
+
+        def sample_scene(self, task):
+            seen.append(task)
+
+    monkeypatch.setattr(stp, "SceneContext", Ctx)
+    stp.main(["--points", str(points_csv), "--task-cache", str(cache), "--years", "2023", "--months", "7",
+              "--path-map", "/mnt/f=/mnt/e", "--output", str(tmp_path / "o.csv"), "--tmp-dir", str(tmp_path / "t")])
+    assert [seen[0][k] for k in ("analytic_path", "udm2_path", "output_path", "reference_path")] == [
+        "/mnt/e/site/raw/s1.tif", "/mnt/e/site/raw/s1_udm2.tif", "/mnt/e/site/affine/s1.tif",
+        "/mnt/e/site/comp/solstice_2023.tif"]

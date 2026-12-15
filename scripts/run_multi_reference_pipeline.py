@@ -94,6 +94,7 @@ def add_pipeline_arguments(parser):
                          help="preferred_imagery.csv from a registration run (see psnorm.preferred_imagery): scenes whose "
                               "registration was accepted are read from their registered file instead of the raw one "
                               "(UDM2 and metadata still come from the raw folder)")
+    pio.add_path_map_argument(parser)
     registration.add_registration_arguments(parser)
 
 
@@ -160,6 +161,7 @@ def main():
                          help="also find scenes in --input's subfolders, e.g. a raw archive laid out as "
                               "<product>/<period>/ (4- and 8-band scenes are both found either way)")
     args = parser.parse_args()
+    pio.set_path_map(args.path_map)
 
     workers = workers_from_args(args)
 

@@ -76,8 +76,8 @@ def build_preferred_imagery(
     rows = []
     for entry in manifest.values():
         scene_id = entry["scene_id"]
-        raw_path = entry["analytic_path"]
-        registered_path = entry.get("output_path") or ""
+        raw_path = io.remap_path(entry["analytic_path"])          # --path-map: a drive mounted elsewhere
+        registered_path = io.remap_path(entry.get("output_path") or "")
         band_names = sensors.BAND_PROFILES.get(int(entry["band_count"]), []) if entry.get("band_count") else []
         scene_metrics = {**metrics.get(os.path.basename(raw_path), {}),
                          "affine_scale_x": entry.get("affine_scale_x"), "affine_scale_y": entry.get("affine_scale_y")}
@@ -132,11 +132,13 @@ def load_preferred_imagery(path: str) -> dict[str, str | None]:
     """{raw analytic file name: registered path to use instead, or None to
     keep the raw scene} from a preferred_imagery.csv. Keyed by file name
     rather than full path so the manifest still applies when the raw
-    archive is reached through a different mount point."""
+    archive is reached through a different mount point. The registered
+    paths are full paths: --path-map (io.remap_path) rewrites them when
+    the registration outputs are on a drive mounted elsewhere now."""
     with open(path, newline="") as f:
         return {
             os.path.basename(row["raw_analytic_path"]):
-                row["preferred_analytic_path"] if row["preferred_source"] == "registered" else None
+                io.remap_path(row["preferred_analytic_path"]) if row["preferred_source"] == "registered" else None
             for row in csv.DictReader(f)
         }
 
