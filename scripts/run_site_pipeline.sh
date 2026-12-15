@@ -16,12 +16,16 @@
 #   1  build_solstice_composite_reference.py
 #   2  register_to_solstice_composites.py   (affine + TPS, acceptance gate)
 #   3  run_composite_reference_pipeline.py  (normalization against each year's composite)
+#      compare_composite_years.py    adjacent years' composites at their shared invariant pixels;
+#                                    flags a year to swap (log: logs/3_compare_years.log)
 #   3b run_composite_swap_normalization.py  (only with SWAPS: years whose composite is unusable,
 #                                            e.g. smoke in June 2023, against another year's)
 #   4  sample_tree_points.py         slim parquet in genus=<g>/tree_group=<n> folders
 #   5  sample_and_filter_trees.py    wide table: one row per tree and clear scene
+#   6  validate_reflectance_dataset.py  summary report and NDVI gaps (point_samples/*_validation/)
 #
-# Before step 3b, check each invariant_targets_composite_reference/solstice_<year>/summary.md: a year
+# Before step 3b, check logs/3_compare_years.log (a year marked "<- check") and each
+# invariant_targets_composite_reference/solstice_<year>/summary.md: a year
 # where most scenes fall back to the identity correction needs a swap (SWAPS="2023=2024", or several:
 # "2023=2024,2021=2022"). The swap is read by step 4, so set SWAPS before running step 4.
 set -euo pipefail
@@ -82,6 +86,9 @@ NORM_ARGS=(--input "$ROOT/raw" --composite-dir "$ROOT/summer_solstice_composites
 run 3 3_normalization python -W ignore scripts/run_composite_reference_pipeline.py "${NORM_ARGS[@]}" \
     --output "$NORM"
 
+run 3 3_compare_years python -W ignore scripts/compare_composite_years.py \
+    --normalization-dir "$NORM" --composite-dir "$ROOT/summer_solstice_composites"
+
 GROUP_DIR=()
 if [ -n "$SWAPS" ]; then
     run 3 3b_swaps python -W ignore scripts/run_composite_swap_normalization.py "${NORM_ARGS[@]}" \
@@ -106,5 +113,8 @@ run 4 4_tree_samples python -W ignore scripts/sample_tree_points.py \
 run 5 5_tree_reflectance python -W ignore scripts/sample_and_filter_trees.py \
     --input "$SLIM" --output "$ROOT/point_samples/all_trees_sampled_reflectance" \
     --trees-per-group "$TREES_PER_GROUP" --resume
+
+run 6 6_validation python -W ignore scripts/validate_reflectance_dataset.py \
+    --input "$ROOT/point_samples/all_trees_sampled_reflectance" --scene-bands "$SLIM/_scene_bands.parquet"
 
 echo "$(date '+%F %T') DONE"

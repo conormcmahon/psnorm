@@ -7,6 +7,9 @@ GDAL
 # Used by scripts/sample_points.py for its output dataframe/CSV.
 pandas
 
+# Optional: the heatmaps of scripts/compare_composite_years.py.
+matplotlib
+
 # Optional: enables OmniCloudMask as a second, independent cloud/shadow
 # detector that is combined with the UDM2 mask (see masking.py). Pulls in
 # torch and downloads pretrained weights from huggingface.co on first use.

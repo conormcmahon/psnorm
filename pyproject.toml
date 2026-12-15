@@ -17,6 +17,8 @@ dependencies = [
 
 [project.optional-dependencies]
 cloudmask = ["omnicloudmask>=1.0.11"]
+# heatmaps of scripts/compare_composite_years.py
+plots = ["matplotlib"]
 dev = ["pytest"]
 
 [build-system]
